@@ -45,3 +45,13 @@ PASSWORD_RESET_URL = (
     os.getenv("PASSWORD_RESET_URL", "").strip().rstrip("/")
     or os.getenv("FRONTEND_URL", "").strip().rstrip("/")
 )
+
+
+# --- Login com Google (OAuth 2.0) ---------------------------------------
+GOOGLE_CLIENT_ID = os.getenv('GOOGLE_CLIENT_ID', '').strip()
+GOOGLE_CLIENT_SECRET = os.getenv('GOOGLE_CLIENT_SECRET', '').strip()
+GOOGLE_REDIRECT_URI = os.getenv('GOOGLE_REDIRECT_URI', '').strip()
+
+
+def google_oauth_configured() -> bool:
+    return bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET and GOOGLE_REDIRECT_URI)

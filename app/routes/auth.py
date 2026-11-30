@@ -2,7 +2,7 @@ import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import (
     APIRouter,
@@ -13,6 +13,7 @@ from fastapi import (
     Response,
     status,
 )
+from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -448,3 +449,174 @@ def reset_password(
 
     db.commit()
     return None
+
+
+# ---------------------------------------------------------------------------
+# Login com Google (OAuth 2.0, authorization code flow)
+# ---------------------------------------------------------------------------
+# O segredo do cliente fica apenas no servidor. O frontend apenas redireciona
+# para /auth/google/login; o callback troca o code, cria/vincula o usuario e
+# emite o JWT do sistema, redirecionando de volta ao front com o token no
+# fragmento (nunca na query, para nao vazar em logs).
+
+import httpx
+import jwt as _jwt
+
+GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo"
+
+
+def _google_state() -> str:
+    payload = {
+        "nonce": secrets.token_urlsafe(16),
+        "exp": datetime.now(timezone.utc) + timedelta(minutes=10),
+    }
+    return _jwt.encode(payload, security.SECRET_KEY, algorithm=security.ALGORITHM)
+
+
+def _verify_google_state(state: str) -> bool:
+    if not state:
+        return False
+    try:
+        _jwt.decode(state, security.SECRET_KEY, algorithms=[security.ALGORITHM])
+        return True
+    except Exception:
+        return False
+
+
+def _front_base() -> str:
+    return (config.PASSWORD_RESET_URL or config.FRONTEND_URL or "").rstrip("/")
+
+
+def _front_redirect(fragment: str = "") -> RedirectResponse:
+    base = _front_base()
+    url = base if base else "/"
+    if fragment:
+        url = f"{url}/#{fragment}"
+    return RedirectResponse(url, status_code=302)
+
+
+@router.get("/google/login")
+def google_login(request: Request):
+    if not config.google_oauth_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Login com Google nao esta configurado.",
+        )
+
+    ip = _client_ip(request)
+    try:
+        security.record_attempt(f"google-login:{ip}")
+    except security.RateLimitExceeded as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Muitas tentativas. Tente novamente em alguns minutos.",
+        ) from exc
+
+    state = _google_state()
+    params = {
+        "client_id": config.GOOGLE_CLIENT_ID,
+        "redirect_uri": config.GOOGLE_REDIRECT_URI,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "state": state,
+        "access_type": "online",
+        "prompt": "select_account",
+    }
+    return RedirectResponse(f"{GOOGLE_AUTH_URL}?{urlencode(params)}", status_code=302)
+
+
+@router.get("/google/callback")
+def google_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    db: Session = Depends(get_db),
+):
+    if error:
+        return _front_redirect(fragment=f"google_error={quote(error)}")
+
+    if not code or not state or not _verify_google_state(state):
+        return _front_redirect(fragment="google_error=invalid_state")
+
+    if not config.google_oauth_configured():
+        return _front_redirect(fragment="google_error=not_configured")
+
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            token_resp = client.post(
+                GOOGLE_TOKEN_URL,
+                data={
+                    "code": code,
+                    "client_id": config.GOOGLE_CLIENT_ID,
+                    "client_secret": config.GOOGLE_CLIENT_SECRET,
+                    "redirect_uri": config.GOOGLE_REDIRECT_URI,
+                    "grant_type": "authorization_code",
+                },
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+    except httpx.HTTPError:
+        return _front_redirect(fragment="google_error=network")
+
+    if token_resp.status_code != 200:
+        return _front_redirect(fragment="google_error=token_exchange")
+
+    tokens = token_resp.json()
+    id_token = tokens.get("id_token")
+    if not id_token:
+        return _front_redirect(fragment="google_error=no_id_token")
+
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            info_resp = client.get(
+                GOOGLE_TOKENINFO_URL, params={"id_token": id_token}
+            )
+    except httpx.HTTPError:
+        return _front_redirect(fragment="google_error=network")
+
+    if info_resp.status_code != 200:
+        return _front_redirect(fragment="google_error=invalid_id_token")
+
+    info = info_resp.json()
+    if info.get("aud") != config.GOOGLE_CLIENT_ID:
+        return _front_redirect(fragment="google_error=aud_mismatch")
+    if info.get("email_verified") not in (True, "true"):
+        return _front_redirect(fragment="google_error=email_not_verified")
+
+    email = str(info.get("email", "")).strip().lower()
+    if not email:
+        return _front_redirect(fragment="google_error=no_email")
+
+    sub = str(info.get("sub", "")).strip()
+    name = str(info.get("name") or "").strip() or email.split("@")[0]
+
+    user = None
+    if sub:
+        user = db.query(models.User).filter(models.User.google_sub == sub).first()
+    if user is None:
+        user = db.query(models.User).filter(models.User.email == email).first()
+        if user is not None and sub and not user.google_sub:
+            user.google_sub = sub
+    if user is None:
+        user = models.User(name=name, email=email, hashed_password=None, google_sub=sub or None)
+        db.add(user)
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if sub:
+            user = db.query(models.User).filter(models.User.google_sub == sub).first()
+        if user is None:
+            user = db.query(models.User).filter(models.User.email == email).first()
+        if user is None:
+            return _front_redirect(fragment="google_error=conflict")
+
+    db.refresh(user)
+
+    access_token = security.create_access_token(
+        data={"sub": str(user.id), "tv": user.token_version or 0}
+    )
+    return _front_redirect(fragment=f"access_token={quote(access_token)}")
