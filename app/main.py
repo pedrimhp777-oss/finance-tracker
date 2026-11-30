@@ -39,13 +39,14 @@ log_security_configuration()
 
 # O esquema do banco é gerenciado EXCLUSIVAMENTE pelo Alembic.
 # Ambientes novos: `alembic upgrade head`. Bancos já existentes criados por
-# versões anteriores (via create_all): `alembic stamp head` + migrações
-# incrementais (ex.: 0002 para os índices de desempenho).
+# versões anteriores (via create_all): `alembic stamp 0001_initial` e depois
+# `alembic upgrade head` (aplica 0002–0005). `alembic stamp head` só vale se o
+# schema já corresponde ao head.
 
 app_env = config.APP_ENV
 # Ambientes de desenvolvimento/teste expõem o schema OpenAPI; produção não.
-# A ausência de APP_ENV cai em "development", então deployments reais devem
-# definir APP_ENV=production para fechar /docs e /openapi.json.
+# A ausência de APP_ENV cai em "production" (fail closed), então
+# APP_ENV=development precisa ser explícito para abrir /docs e /openapi.json.
 is_dev_env = config.IS_DEV_ENV
 
 app = FastAPI(
@@ -151,5 +152,3 @@ if is_dev_env:
             openapi_url=app.openapi_url,
             title=app.title,
         )
-
-

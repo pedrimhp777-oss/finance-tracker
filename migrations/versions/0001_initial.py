@@ -4,13 +4,18 @@ Revision ID: 0001_initial
 Revisão base: -
 Data: 2026-11-14
 
-IMPORTANTE: bancos que JÁ possuem as tabelas (ex.: produção atual, criada via
-create_all) não devem executar esta migração; basta marcá-la como aplicada:
+IMPORTANTE: bancos que JÁ possuem as tabelas (ex.: banco legado criado via
+create_all) não devem executar esta migração; marque apenas ESTA revisão como
+aplicada e depois rode as seguintes:
 
-    alembic stamp head
+    alembic stamp 0001_initial
+    alembic upgrade head
 
+`alembic stamp head` só é correto se o schema já corresponde exatamente ao
+head — num banco legado ele pula 0002–0005 e deixa o schema incompleto.
 Ambientes novos executam `alembic upgrade head` normalmente.
 """
+
 from alembic import op
 import sqlalchemy as sa
 

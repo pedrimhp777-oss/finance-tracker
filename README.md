@@ -25,7 +25,7 @@ inclusive as **limitações conhecidas**.
 |---|---|
 | Framework | FastAPI 0.141 |
 | ORM / banco | SQLAlchemy 2.0 + PostgreSQL 18 (Neon) |
-| Migrações | Alembic (4 revisões) |
+| Migrações | Alembic (5 revisões) |
 | Validação | Pydantic v2 |
 | Auth | PyJWT (HS256) + bcrypt 5.0 |
 | Excel | openpyxl (streaming) |
@@ -266,30 +266,40 @@ alembic revision --autogenerate -m "descrição"
 | `0004_password_reset` | tabela de tokens de redefinição |
 | `0005_user_cascade` | `ON DELETE CASCADE` na FK de `transactions` (descobre o nome da constraint) |
 
-Para um banco que já tinha as tabelas (criadas por versões antigas):
-`alembic stamp 0001_initial` → `alembic upgrade head`.
+Para um banco que já tinha as tabelas (criadas por versões antigas do app com
+`create_all`): `alembic stamp 0001_initial` → `alembic upgrade head`. O stamp
+marca apenas a `0001` como aplicada; o upgrade roda `0002`–`0005`, criando os
+índices, `token_version`, a tabela de tokens de redefinição e o
+`ON DELETE CASCADE`.
+
+`alembic stamp head` **só** é correto num banco cujo schema já corresponde
+exatamente ao head (por exemplo, restaurado de um dump feito no head). Num
+banco legado ele marca `0002`–`0005` como aplicadas sem executá-las, deixando
+o schema incompleto.
 
 > Em DDL, use a conexão **direta** do Neon (sem `-pooler`): poolers podem
 > interferir em operações de schema.
 
 ### Duas origens, dois esquemas
 
-Existem dois tipos de banco em circulação e eles **não são idênticos**:
+Existem dois tipos de banco em circulação, mas o caminho correto leva ambos ao
+mesmo head:
 
-| Origem | Constraint da FK | Downgrade funciona? |
+| Origem | Caminho até o head | Downgrade até `base` |
 |---|---|---|
-| `alembic upgrade head` num banco vazio | `fk_transaction_user` | sim, até `base` |
-| Tabelas de versões antigas (`create_all`) + `stamp` | `transactions_user_id_fkey` | **só a partir da `0005`** |
+| Banco vazio | `alembic upgrade head` | sim |
+| Tabelas de versões antigas (`create_all`) | `stamp 0001_initial` → `upgrade head` | sim, porque `0002`–`0005` rodaram |
+| Tabelas de versões antigas + `stamp head` (evitar) | schema incompleto: sem índices, `token_version`, tabela de reset e CASCADE | não: a `0002` tenta remover índices que nunca existiram |
 
-A produção nasceu do segundo jeito. Nomes de índice e de constraint que o
-`create_all` gerou não batem com os que as migrações criam, então rolar até
-`base` num banco carimbado falha (`index "ix_transactions_user_type" does not
-exist`) — condição anterior à `0005`, não um defeito dela. **Upgrade sempre
-funciona**; downgrade de uma revisão por vez também.
+A produção nasceu do segundo jeito (tabelas criadas por `create_all`). Nomes
+de índice e de constraint que o `create_all` gerou não batem com os que as
+migrações criam — por isso a `0005` descobre o nome real da FK em
+`pg_constraint` em vez de assumir `fk_transaction_user`. A primeira versão
+assumia, e o deploy em produção falhou com
+`constraint "fk_transaction_user" does not exist`.
 
-Por isso a `0005` descobre o nome real da constraint em `pg_constraint` em vez
-de assumir `fk_transaction_user`: a primeira versão assumia, e o deploy em
-produção falhou com `constraint "fk_transaction_user" does not exist`.
+**Upgrade sempre funciona** quando o banco foi carimbado na `0001` e não no
+`head`; downgrade de uma revisão por vez também.
 
 ## Backup
 
@@ -340,7 +350,7 @@ descrição nem categoria.
 createdb finance_tracker_test
 
 pip install -r requirements-dev.txt
-python -m pytest -q          # 269 testes
+python -m pytest -q          # 270+ testes
 ```
 
 A suíte roda contra um **PostgreSQL real**, o mesmo motor da produção.
