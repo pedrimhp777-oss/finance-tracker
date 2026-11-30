@@ -86,7 +86,9 @@ def test_email_invalido(client):
 
 def test_campo_obrigatorio(client):
     msgs = _mensagens(
-        client.post("/auth/register", json={"email": "ana@email.com", "password": "12345678"})
+        client.post(
+            "/auth/register", json={"email": "ana@email.com", "password": "12345678"}
+        )
     )
     assert msgs == ["Nome: é obrigatório"]
 
@@ -131,7 +133,9 @@ def test_query_param_invalido(client):
     from test_transactions import get_auth_headers
 
     headers = get_auth_headers(client, "query@email.com")
-    msgs = _mensagens(client.get("/transactions/", params={"month": 13}, headers=headers))
+    msgs = _mensagens(
+        client.get("/transactions/", params={"month": 13}, headers=headers)
+    )
 
     assert msgs == ["Mês: deve ser menor ou igual a 12"]
 
@@ -140,9 +144,9 @@ def test_erro_sem_traducao_conhecida_nao_vaza_ingles():
     """Tipo novo do Pydantic cai num texto genérico, nunca no original."""
     from app.validation import _traduzir
 
-    assert _traduzir({"type": "tipo_que_nao_existe", "msg": "Input should be a valid thing"}) == (
-        "valor inválido"
-    )
+    assert _traduzir(
+        {"type": "tipo_que_nao_existe", "msg": "Input should be a valid thing"}
+    ) == ("valor inválido")
 
 
 def test_contexto_ausente_nao_quebra():
@@ -158,6 +162,7 @@ def test_contexto_ausente_nao_quebra():
         (("body", "password"), "Senha"),
         (("body", "new_password"), "Nova senha"),
         (("query", "month"), "Mês"),
+        (("query", "timezone_name"), "Fuso horário"),
         (("body", "items", 0, "amount"), "Valor"),
         ((), "Requisição"),
     ],

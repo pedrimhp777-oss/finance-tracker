@@ -37,7 +37,7 @@ CAMPOS: dict[str, str] = {
     "search": "Busca",
     "skip": "Paginação",
     "limit": "Limite",
-    "timezone": "Fuso horário",
+    "timezone_name": "Fuso horário",
 }
 
 # Mensagens por tipo de erro do Pydantic. O `{...}` é preenchido com `ctx`.
@@ -81,8 +81,11 @@ def _valores_do_enum(ctx: dict[str, Any]) -> str:
     """
     esperado = str(ctx.get("expected", "")).strip().replace(" or ", " ou ")
     for interno, rotulo in VALORES_PT.items():
-        esperado = esperado.replace(f"'{interno}'", rotulo).replace(f'"{interno}"', rotulo)
+        esperado = esperado.replace(f"'{interno}'", rotulo).replace(
+            f'"{interno}"', rotulo
+        )
     return esperado
+
 
 # Prefixos que o Pydantic adiciona a mensagens de validador customizado.
 PREFIXOS = ("Value error, ", "Assertion failed, ")

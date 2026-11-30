@@ -7,13 +7,14 @@ O que está em jogo aqui:
 - após a troca, TODAS as sessões caírem (o motivo do reset pode ser invasão);
 - rate limit contra varredura e mail bombing.
 """
+
 import hashlib
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from app import models
+from app import config, models
 from app.services import email as email_service
 from app.services.email import send_password_reset_email
 from test_transactions import get_auth_headers
@@ -55,6 +56,7 @@ def _criar_usuario(client):
 
 # ------------------------------------------------------------------ forgot
 
+
 def test_forgot_com_conta_existente_gera_link(client, capturar_email):
     _criar_usuario(client)
     res = client.post("/auth/forgot-password", json={"email": EMAIL})
@@ -66,11 +68,30 @@ def test_forgot_com_conta_existente_gera_link(client, capturar_email):
     assert capturar_email[0]["link"].startswith("https://app.exemplo.com/")
 
 
+def test_ttl_do_reset_le_config_no_momento_do_uso(
+    client, db, capturar_email, monkeypatch
+):
+    """O TTL não pode ser congelado no import: mudar a config vale na hora."""
+    _criar_usuario(client)
+    monkeypatch.setattr(config, "PASSWORD_RESET_TTL_MINUTES", 7)
+    antes = datetime.now(timezone.utc)
+
+    res = client.post("/auth/forgot-password", json={"email": EMAIL})
+
+    assert res.status_code == 202
+    user = db.query(models.User).filter_by(email=EMAIL).one()
+    token = db.query(models.PasswordResetToken).filter_by(user_id=user.id).one()
+    delta = token.expires_at - antes
+    assert timedelta(minutes=6, seconds=50) <= delta <= timedelta(minutes=7, seconds=10)
+
+
 def test_forgot_sem_conta_responde_igual(client, capturar_email):
     """Resposta idêntica impede descobrir quais e-mails estão cadastrados."""
     _criar_usuario(client)
     com_conta = client.post("/auth/forgot-password", json={"email": EMAIL})
-    sem_conta = client.post("/auth/forgot-password", json={"email": "naoexiste@email.com"})
+    sem_conta = client.post(
+        "/auth/forgot-password", json={"email": "naoexiste@email.com"}
+    )
 
     assert com_conta.status_code == sem_conta.status_code == 202
     assert com_conta.json() == sem_conta.json()
@@ -109,10 +130,14 @@ def test_novo_pedido_invalida_o_anterior(client, db, capturar_email):
 
     assert db.query(models.PasswordResetToken).count() == 1
     # O link antigo deixa de funcionar.
-    res = client.post("/auth/reset-password", json={"token": primeiro, "new_password": NOVA})
+    res = client.post(
+        "/auth/reset-password", json={"token": primeiro, "new_password": NOVA}
+    )
     assert res.status_code == 400
     # O novo funciona.
-    res = client.post("/auth/reset-password", json={"token": segundo, "new_password": NOVA})
+    res = client.post(
+        "/auth/reset-password", json={"token": segundo, "new_password": NOVA}
+    )
     assert res.status_code == 204
 
 
@@ -127,12 +152,15 @@ def test_forgot_tem_rate_limit(client):
 
 # ------------------------------------------------------------------ reset
 
+
 def test_reset_troca_a_senha(client, capturar_email):
     _criar_usuario(client)
     client.post("/auth/forgot-password", json={"email": EMAIL})
     token = _token_do_link(capturar_email[0]["link"])
 
-    res = client.post("/auth/reset-password", json={"token": token, "new_password": NOVA})
+    res = client.post(
+        "/auth/reset-password", json={"token": token, "new_password": NOVA}
+    )
     assert res.status_code == 204
 
     # Senha nova entra.
@@ -161,13 +189,20 @@ def test_token_nao_pode_ser_reutilizado(client, capturar_email):
     client.post("/auth/forgot-password", json={"email": EMAIL})
     token = _token_do_link(capturar_email[0]["link"])
 
-    assert client.post(
-        "/auth/reset-password", json={"token": token, "new_password": NOVA}
-    ).status_code == 204
+    assert (
+        client.post(
+            "/auth/reset-password", json={"token": token, "new_password": NOVA}
+        ).status_code
+        == 204
+    )
     # Segunda tentativa com o mesmo link.
-    assert client.post(
-        "/auth/reset-password", json={"token": token, "new_password": "outra-senha-789"}
-    ).status_code == 400
+    assert (
+        client.post(
+            "/auth/reset-password",
+            json={"token": token, "new_password": "outra-senha-789"},
+        ).status_code
+        == 400
+    )
 
 
 def test_token_expirado_e_recusado(client, db, capturar_email):
@@ -179,7 +214,9 @@ def test_token_expirado_e_recusado(client, db, capturar_email):
     registro.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
     db.commit()
 
-    res = client.post("/auth/reset-password", json={"token": token, "new_password": NOVA})
+    res = client.post(
+        "/auth/reset-password", json={"token": token, "new_password": NOVA}
+    )
     assert res.status_code == 400
 
 
@@ -203,11 +240,14 @@ def test_senha_invalida_e_rejeitada(client, capturar_email, senha):
     client.post("/auth/forgot-password", json={"email": EMAIL})
     token = _token_do_link(capturar_email[0]["link"])
 
-    res = client.post("/auth/reset-password", json={"token": token, "new_password": senha})
+    res = client.post(
+        "/auth/reset-password", json={"token": token, "new_password": senha}
+    )
     assert res.status_code == 422
 
 
 # ------------------------------------------------------------------ e-mail
+
 
 def test_sem_provedor_nao_envia_e_nao_quebra(monkeypatch):
     monkeypatch.delenv("RESEND_API_KEY", raising=False)
@@ -246,12 +286,15 @@ def test_link_nao_vaza_no_log_de_producao(monkeypatch, caplog):
     monkeypatch.delenv("RESEND_API_KEY", raising=False)
 
     with caplog.at_level("DEBUG"):
-        send_password_reset_email("x@email.com", "https://app/reset?reset_token=SEGREDO123")
+        send_password_reset_email(
+            "x@email.com", "https://app/reset?reset_token=SEGREDO123"
+        )
 
     assert "SEGREDO123" not in caplog.text
 
 
 # ------------------------------------------------------------------ diagnóstico
+
 
 def test_mascara_endereco_preserva_dominio():
     assert email_service._mask_address("pedro@gmail.com") == "***@gmail.com"
@@ -313,6 +356,7 @@ def test_log_de_configuracao_confirma_quando_presente(monkeypatch, caplog):
 
 # ------------------------------------------------------------------ Brevo
 
+
 def test_brevo_tem_preferencia_sobre_resend(monkeypatch):
     """Brevo primeiro: permite verificar um endereço, sem exigir domínio."""
     monkeypatch.setenv("BREVO_API_KEY", "xkeysib-teste")
@@ -349,7 +393,10 @@ def test_brevo_envia_payload_e_header_corretos(monkeypatch):
 
     monkeypatch.setattr(email_service.httpx, "post", fake_post)
 
-    assert send_password_reset_email("dest@email.com", "https://app/?reset_token=abc") is True
+    assert (
+        send_password_reset_email("dest@email.com", "https://app/?reset_token=abc")
+        is True
+    )
 
     assert capturado["url"] == "https://api.brevo.com/v3/smtp/email"
     assert capturado["headers"]["api-key"] == "xkeysib-teste"
@@ -375,15 +422,24 @@ def test_brevo_com_erro_nao_propaga(monkeypatch):
             return {"message": "Key not found"}
 
     monkeypatch.setattr(email_service.httpx, "post", lambda *a, **k: Resposta())
-    assert send_password_reset_email("dest@email.com", "https://app/?reset_token=abc") is False
+    assert (
+        send_password_reset_email("dest@email.com", "https://app/?reset_token=abc")
+        is False
+    )
 
 
 @pytest.mark.parametrize(
     "bruto,esperado",
     [
-        ("Finance Tracker <onboarding@resend.dev>", ("Finance Tracker", "onboarding@resend.dev")),
+        (
+            "Finance Tracker <onboarding@resend.dev>",
+            ("Finance Tracker", "onboarding@resend.dev"),
+        ),
         # Formato SEM <> que quebrou em produção: agora é tolerado.
-        ("Finance Tracker onboarding@resend.dev", ("Finance Tracker", "onboarding@resend.dev")),
+        (
+            "Finance Tracker onboarding@resend.dev",
+            ("Finance Tracker", "onboarding@resend.dev"),
+        ),
         ("a@b.com", ("Finance Tracker", "a@b.com")),
         ("  Nome  < x@y.com >  ", ("Nome", "x@y.com")),
     ],
@@ -393,6 +449,7 @@ def test_parser_do_remetente_tolera_formatos(bruto, esperado):
 
 
 # --- Envio fora do caminho da resposta (B2) ---
+
 
 def test_forgot_agenda_o_envio_em_background(client, monkeypatch):
     """A rota não pode esperar o provedor (timeout de até 10 s).
@@ -450,6 +507,7 @@ def test_forgot_nao_agenda_envio_para_conta_inexistente(client, monkeypatch):
 
 
 # --- Uso único atômico (B7) ---
+
 
 def test_reivindicacao_do_token_e_atomica(db):
     """Duas tentativas com o mesmo link: só a primeira consome.
@@ -544,13 +602,16 @@ def test_reivindicacao_e_um_update_condicional(db):
     finally:
         event.remove(engine, "before_cursor_execute", capturar)
 
-    updates = [s for s in emitidos if s.upper().startswith("UPDATE PASSWORD_RESET_TOKENS")]
+    updates = [
+        s for s in emitidos if s.upper().startswith("UPDATE PASSWORD_RESET_TOKENS")
+    ]
     assert updates, emitidos
     assert "used_at IS NULL" in updates[0]
     assert "expires_at >" in updates[0]
 
 
 # ------------------------------------------- token no fragmento (F8)
+
 
 def test_link_envia_o_token_no_fragmento(client, capturar_email):
     """O token não pode ir na query: ela vai para os logs do servidor.
@@ -582,6 +643,8 @@ def test_link_funciona_de_ponta_a_ponta_pelo_fragmento(client, capturar_email):
 
     assert res.status_code == 204
     assert (
-        client.post("/auth/login", data={"username": EMAIL, "password": "senha-nova-123"}).status_code
+        client.post(
+            "/auth/login", data={"username": EMAIL, "password": "senha-nova-123"}
+        ).status_code
         == 200
     )

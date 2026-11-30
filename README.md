@@ -214,7 +214,7 @@ PASSWORD_RESET_TTL_MINUTES=30
 | Senhas | bcrypt 5.0 direto (custo 12); senhas > 72 bytes recusadas, não truncadas |
 | Chave de assinatura | validada no boot: rejeita vazia, `placeholder`, `< 32` chars e `< 8` chars distintos |
 | Rate limiting | 3 buckets por janela deslizante de 5 min: `ip:email` (10), e-mail (20) e IP (60); LRU com teto de 10k chaves |
-| Cache | `Cache-Control: no-store` em `/transactions*` e nas rotas de auth |
+| Cache | `Cache-Control: no-store` em `/transactions*` e nas sete rotas de auth: login, register, me, me/export, logout, forgot-password e reset-password |
 | MIME | `X-Content-Type-Options: nosniff` em toda resposta |
 | CORS | allowlist explícita, **inclusive nas respostas de erro 500** |
 | Erros | `500` genérico, sem stack trace nem detalhes internos |
@@ -314,8 +314,11 @@ python scripts/backup.py --verify backups/backup-2026-11-15.json.gz
 
 Somente leitura no banco. `amount` é gravado como **string** (float arredondaria
 centavos), datas em ISO 8601, `bytes` em base64 e o **hash bcrypt é preservado**
-(sem ele o backup restaura dados mas ninguém consegue logar). `--verify` compara
-a contagem real com a declarada na meta e falha se divergir.
+(sem ele o backup restaura dados mas ninguém consegue logar). A tabela
+`password_reset_tokens` também entra no dump: `token_hash` é o SHA-256 que já
+existe no banco — o token em claro enviado por e-mail nunca é gravado. Ainda
+assim, o arquivo inteiro é sensível. `--verify` compara a contagem real com a
+declarada na meta e falha se divergir.
 
 > ⚠️ O arquivo contém dados pessoais. Guarde fora do Git — `backups/` já está no `.gitignore`.
 
