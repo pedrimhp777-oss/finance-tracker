@@ -21,8 +21,8 @@ TEST_DATABASE_URL = os.environ.get(
 # Sobrescrevemos (e nunca apenas "setdefault") para garantir que nenhum teste
 # acesse o banco configurado no ambiente (produção/Neon).
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
-# A suíte roda como desenvolvimento: o padrão do app é produção (docs fechados,
-# cookie `Secure`) e os testes de cookie dependem de HTTP puro.
+# A suíte roda como desenvolvimento: o padrão do app é produção (docs
+# fechados), e development abre /docs e /openapi.json para os testes.
 os.environ["APP_ENV"] = "development"
 # bcrypt no custo mínimo: a suíte cria centenas de usuários e o custo 12
 # gastava mais de 3 minutos só hasheando. Produção usa 12 (padrão).
@@ -63,7 +63,7 @@ def _migrated_database():
     """Aplica as migrações reais no Postgres de teste.
 
     O esquema vem do Alembic (e não de `metadata.create_all`) para que os
-    testes também validem 0001→0004 de ponta a ponta.
+    testes também validem 0001→0005 de ponta a ponta.
 
     Roda em subprocesso pelo mesmo comando usado no deploy: invocar
     `command.upgrade` dentro do processo faria o `fileConfig` do env.py

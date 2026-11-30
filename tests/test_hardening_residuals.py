@@ -227,8 +227,14 @@ def test_wrong_signature_rejected(client):
     assert client.get("/auth/me", headers={"Authorization": f"Bearer {forged}"}).status_code == 401
 
 
-def test_python_jose_is_not_importable():
-    """Garante que a dependência vulnerável saiu do ambiente."""
-    import importlib.util
+def test_python_jose_nao_e_dependencia_do_projeto():
+    """O projeto migrou para PyJWT; python-jose não pode voltar às dependências.
 
-    assert importlib.util.find_spec("jose") is None, "python-jose ainda instalado"
+    Não checamos `import jose`: o ambiente de quem roda a suíte pode ter o
+    pacote instalado por outro motivo, e o teste ficaria dependente da máquina.
+    """
+    for nome in ("requirements.txt", "requirements-dev.txt"):
+        conteudo = (pathlib.Path(REPO_ROOT) / nome).read_text(encoding="utf-8")
+        assert "python-jose" not in conteudo.lower(), (
+            f"{nome} voltou a declarar python-jose"
+        )

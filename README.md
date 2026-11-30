@@ -277,6 +277,10 @@ exatamente ao head (por exemplo, restaurado de um dump feito no head). Num
 banco legado ele marca `0002`–`0005` como aplicadas sem executá-las, deixando
 o schema incompleto.
 
+O script `scripts/migrate_sqlite_to_postgres.py` **não cria schema**: ele exige
+que o destino já esteja em `alembic upgrade head` (revisão
+`0005_user_cascade`) e aborta com instrução caso contrário.
+
 > Em DDL, use a conexão **direta** do Neon (sem `-pooler`): poolers podem
 > interferir em operações de schema.
 
