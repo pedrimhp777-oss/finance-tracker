@@ -1,4 +1,7 @@
 import os
+import subprocess
+import sys
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -25,6 +28,23 @@ from app.routes import transactions, auth
 
 # O ambiente é carregado por `app.config` (importado acima), que é o primeiro
 # módulo a ler variáveis como APP_ENV — carregar aqui seria tarde demais.
+
+# --- Migrações do banco ------------------------------------------------------
+# Garante que o schema esteja atualizado em todo deploy, inclusive no plano
+# free da Render (sem shell/one-off jobs). Idempotente: o Alembic não reaplica
+# revisões já registradas em alembic_version.
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+try:
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        cwd=_PROJECT_ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+except Exception as _exc:  # pragma: no cover - falha de boot deve aparecer no log
+    # Re-lança para que o serviço não suba com schema desatualizado.
+    raise RuntimeError(f"Falha ao aplicar migrações do Alembic: {_exc}") from _exc
 
 # Monitoramento de erros: no-op se SENTRY_DSN nao estiver definido.
 # Chamado antes de criar o app para que falhas de import/warmup sejam vistas.
