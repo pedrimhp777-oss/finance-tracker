@@ -55,3 +55,7 @@ GOOGLE_REDIRECT_URI = os.getenv('GOOGLE_REDIRECT_URI', '').strip()
 
 def google_oauth_configured() -> bool:
     return bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET and GOOGLE_REDIRECT_URI)
+
+
+# --- Frontend (base para redirects pos-autenticacao) ---------------------
+FRONTEND_URL = os.getenv('FRONTEND_URL', '').strip().rstrip('/')
