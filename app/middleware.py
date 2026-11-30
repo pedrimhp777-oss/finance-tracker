@@ -3,6 +3,7 @@
 Separado de `app/main.py` para manter o arquivo de composição da aplicação
 enxuto e permitir testar o middleware isoladamente.
 """
+
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -15,13 +16,24 @@ SENSITIVE_PATH_PREFIXES: tuple[str, ...] = ("/transactions",)
 # prefixo "/auth" aqui de propósito: um prefixo protegeria qualquer caminho
 # que apenas comece com "/auth" (ex.: "/auth/whatever"), mascarando rotas
 # futuras que deveriam ser tratadas de outra forma. Correspondência exata
-# garante que só estas três rotas recebem o header.
-#   - /auth/login    -> devolve token de acesso
-#   - /auth/register -> devolve dados pessoais do cadastro
-#   - /auth/me       -> devolve dados pessoais do usuário
-#   - /auth/logout   -> ação de sessão (mesma família de proteção)
+# garante que só estas sete rotas recebem o header.
+#   - /auth/login            -> devolve token de acesso
+#   - /auth/register         -> devolve dados pessoais do cadastro
+#   - /auth/me               -> devolve dados pessoais do usuário
+#   - /auth/me/export        -> exporta todos os dados do usuário
+#   - /auth/logout           -> ação de sessão (mesma família de proteção)
+#   - /auth/forgot-password  -> recebe e-mail e pode confirmar existência da conta
+#   - /auth/reset-password   -> recebe token e nova senha
 SENSITIVE_EXACT_PATHS: frozenset[str] = frozenset(
-    {"/auth/login", "/auth/register", "/auth/me", "/auth/me/export", "/auth/logout"}
+    {
+        "/auth/login",
+        "/auth/register",
+        "/auth/me",
+        "/auth/me/export",
+        "/auth/logout",
+        "/auth/forgot-password",
+        "/auth/reset-password",
+    }
 )
 
 NO_STORE_HEADER = "no-store"
@@ -40,9 +52,10 @@ def is_sensitive_path(path: str) -> bool:
 class NoStoreMiddleware:
     """Força `Cache-Control: no-store` em respostas sensíveis.
 
-    Cobre as rotas financeiras (`/transactions*`) e as rotas de autenticação
-    que expõem token ou dados pessoais (`/auth/login`, `/auth/register`,
-    `/auth/me`).
+    Cobre as rotas financeiras (`/transactions*`) e as sete rotas de
+    autenticação que expõem token ou dados pessoais (`/auth/login`,
+    `/auth/register`, `/auth/me`, `/auth/me/export`, `/auth/logout`,
+    `/auth/forgot-password`, `/auth/reset-password`).
 
     Por que ASGI puro (e não `BaseHTTPMiddleware`): a exportação Excel é um
     `StreamingResponse`. Middlewares baseados em `BaseHTTPMiddleware`
@@ -117,9 +130,7 @@ class SecurityHeadersMiddleware:
 
         async def send_with_nosniff(message: Message) -> None:
             if message["type"] == "http.response.start":
-                MutableHeaders(scope=message)[
-                    "X-Content-Type-Options"
-                ] = NOSNIFF_HEADER
+                MutableHeaders(scope=message)["X-Content-Type-Options"] = NOSNIFF_HEADER
             await send(message)
 
         await self.app(scope, receive, send_with_nosniff)

@@ -4,6 +4,7 @@ A proteção é centralizada no `NoStoreMiddleware` (app/middleware.py) e
 aplicada por prefixo de caminho, cobrindo todos os endpoints de
 transações — incluindo respostas de erro — sem lógica por endpoint.
 """
+
 import io
 
 import openpyxl
@@ -26,6 +27,7 @@ def _create(client, headers, **overrides):
 
 
 # --- 200 / 2xx: dados financeiros ---
+
 
 def test_list_has_no_store(client):
     headers = get_auth_headers(client, "nostore-list@email.com")
@@ -90,6 +92,7 @@ def test_delete_transaction_has_no_store(client):
 
 # --- EXPORTAÇÃO EXCEL: header presente e download intacto ---
 
+
 def test_excel_export_has_no_store_and_valid_workbook(client):
     headers = get_auth_headers(client, "nostore-xlsx@email.com")
     _create(client, headers, description="Mercado", amount="99.90")
@@ -111,6 +114,7 @@ def test_excel_export_has_no_store_and_valid_workbook(client):
 
 
 # --- RESPOSTAS DE ERRO: a proteção também precisa valer ---
+
 
 def test_unauthenticated_error_has_no_store(client):
     res = client.get("/transactions/")
@@ -143,6 +147,7 @@ def test_forbidden_cross_user_error_has_no_store(client):
 
 # --- ESCOPO: não vazar para rotas fora de /transactions ---
 
+
 def test_health_does_not_get_no_store(client):
     res = client.get("/health")
     assert res.status_code == 200
@@ -156,6 +161,7 @@ def test_root_does_not_get_no_store(client):
 
 
 # --- CORS não é prejudicado ---
+
 
 def test_cors_preflight_is_unaffected(client):
     res = client.options(
@@ -184,6 +190,7 @@ def test_cors_headers_preserved_on_read(client):
 
 # --- Unidade: o middleware age por prefixo, não por endpoint ---
 
+
 @pytest.mark.parametrize(
     "path",
     [
@@ -196,6 +203,10 @@ def test_cors_headers_preserved_on_read(client):
         "/auth/login",
         "/auth/register",
         "/auth/me",
+        "/auth/me/export",
+        "/auth/logout",
+        "/auth/forgot-password",
+        "/auth/reset-password",
     ],
 )
 def test_sensitive_path_matches_all_protected_routes(path):
@@ -207,13 +218,15 @@ def test_sensitive_path_matches_all_protected_routes(path):
 @pytest.mark.parametrize(
     "path",
     [
-        # Começam com /auth mas NÃO são as três rotas protegidas:
+        # Começam com /auth mas NÃO são rotas protegidas:
         # correspondência exata evita proteger caminhos por engano.
         "/auth",
         "/auth/",
         "/auth/login-extra",
         "/auth/me/extra",
         "/auth/register-v2",
+        "/auth/forgot-password-extra",
+        "/auth/reset-password-extra",
         "/authorization",
         # Outras rotas não sensíveis:
         "/health",
@@ -239,6 +252,7 @@ def test_non_financial_paths_are_out_of_scope():
 # ROTAS DE AUTENTICAÇÃO: token e dados pessoais
 # ============================================================
 
+
 def _register(client, email, password="password123", name="Pedro"):
     return client.post(
         "/auth/register",
@@ -247,6 +261,7 @@ def _register(client, email, password="password123", name="Pedro"):
 
 
 # --- /auth/register ---
+
 
 def test_register_success_has_no_store(client):
     res = _register(client, "nostore-reg@email.com")
@@ -274,6 +289,7 @@ def test_register_validation_error_has_no_store(client):
 
 
 # --- /auth/login ---
+
 
 def test_login_success_has_no_store(client):
     _register(client, "nostore-login@email.com")
@@ -310,7 +326,26 @@ def test_login_missing_fields_has_no_store(client):
     assert res.headers["cache-control"] == NO_STORE
 
 
+# --- /auth/forgot-password e /auth/reset-password ---
+
+
+def test_forgot_password_has_no_store(client):
+    res = client.post("/auth/forgot-password", json={"email": "ninguem@email.com"})
+    assert res.status_code == 202
+    assert res.headers["cache-control"] == NO_STORE
+
+
+def test_reset_password_error_has_no_store(client):
+    res = client.post(
+        "/auth/reset-password",
+        json={"token": "token-invalido-123456", "new_password": "password123"},
+    )
+    assert res.status_code == 400
+    assert res.headers["cache-control"] == NO_STORE
+
+
 # --- /auth/me ---
+
 
 def test_me_success_has_no_store(client):
     headers = get_auth_headers(client, "nostore-me@email.com")
@@ -354,6 +389,7 @@ def test_me_expired_token_has_no_store(client):
 
 
 # --- CORS continua funcionando nas rotas de auth ---
+
 
 def test_cors_preserved_on_login(client):
     _register(client, "nostore-cors-auth@email.com")

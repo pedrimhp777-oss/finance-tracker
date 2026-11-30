@@ -58,7 +58,11 @@ def _ip_is_trustworthy() -> bool:
     return config.TRUST_PROXY_HEADERS or config.IS_DEV_ENV
 
 
-@router.post("/register", response_model=schemas.UserResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    response_model=schemas.UserResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 def register_user(
     request: Request,
     user: schemas.UserCreate,
@@ -76,7 +80,9 @@ def register_user(
 
     db_user = db.query(models.User).filter(models.User.email == user.email).first()
     if db_user:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="E-mail já cadastrado")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="E-mail já cadastrado"
+        )
 
     new_user = models.User(
         name=user.name,
@@ -88,7 +94,9 @@ def register_user(
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="E-mail já cadastrado") from exc
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="E-mail já cadastrado"
+        ) from exc
 
     db.refresh(new_user)
     return new_user
@@ -206,9 +214,7 @@ def export_my_data(
             "name": current_user.name,
             "email": current_user.email,
             "created_at": (
-                current_user.created_at.isoformat()
-                if current_user.created_at
-                else None
+                current_user.created_at.isoformat() if current_user.created_at else None
             ),
         },
         "summary": {
@@ -282,8 +288,6 @@ def delete_account(
 #    justamente uma conta comprometida.
 # 4. Rate limit por IP e por e-mail: evita varredura de contas e "mail bombing".
 
-PASSWORD_RESET_TTL_MINUTES = config.PASSWORD_RESET_TTL_MINUTES
-
 
 def _hash_reset_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
@@ -355,7 +359,7 @@ def forgot_password(
             models.PasswordResetToken(
                 user_id=user.id,
                 token_hash=_hash_reset_token(token),
-                expires_at=now + timedelta(minutes=PASSWORD_RESET_TTL_MINUTES),
+                expires_at=now + timedelta(minutes=config.PASSWORD_RESET_TTL_MINUTES),
             )
         )
         db.commit()

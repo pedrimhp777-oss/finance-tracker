@@ -17,11 +17,14 @@ Uso:
     # conferir integridade de um backup já gerado
     python scripts/backup.py --verify backups/backup-2026-11-15.json.gz
 
-AVISO: o arquivo contém dados pessoais (e-mails e hashes bcrypt de senha).
-   Trate como material sensível: guarde em local protegido, nunca no Git.
+AVISO: o arquivo contém dados pessoais (e-mails, hashes bcrypt de senha e
+   hashes SHA-256 de tokens de redefinição). Trate como material sensível:
+   guarde em local protegido, nunca no Git. O token de reset em claro nunca
+   existe no banco — só o hash; ainda assim o dump é sensível.
 
 Este script apenas LÊ o banco. Nenhum comando de escrita é executado.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -39,8 +42,10 @@ from dotenv import load_dotenv
 from sqlalchemy import create_engine, inspect, text
 
 # Tabelas que compõem o estado do sistema. A ordem importa para restauração
-# manual: usuários antes das transações (chave estrangeira).
-TABLES = ("users", "transactions", "alembic_version")
+# manual: usuários antes de transações e tokens de reset (chave estrangeira).
+# `password_reset_tokens` guarda apenas o SHA-256 do token, nunca o valor em
+# claro que foi enviado por e-mail.
+TABLES = ("users", "transactions", "password_reset_tokens", "alembic_version")
 
 CHUNK = 500
 
@@ -49,10 +54,10 @@ def _url() -> str:
     """Lê DATABASE_URL e garante o driver psycopg (o app faz o mesmo)."""
     url = (os.getenv("DATABASE_URL") or "").strip()
     if not url:
-        raise SystemExit(
-            "DATABASE_URL não definida. Configure o .env antes de rodar."
-        )
-    if url.startswith("postgresql://"):
+        raise SystemExit("DATABASE_URL não definida. Configure o .env antes de rodar.")
+    if url.startswith("postgres://"):
+        url = url.replace("postgres://", "postgresql+psycopg://", 1)
+    elif url.startswith("postgresql://"):
         url = url.replace("postgresql://", "postgresql+psycopg://", 1)
     return url
 
@@ -93,9 +98,7 @@ def _dump(engine, out_dir: Path) -> Path:
                 if not chunk:
                     break
                 for row in chunk:
-                    rows.append(
-                        {col: _jsonable(val) for col, val in zip(columns, row)}
-                    )
+                    rows.append({col: _jsonable(val) for col, val in zip(columns, row)})
             payload[table] = rows
             counts[table] = len(rows)
 
@@ -122,8 +125,12 @@ def _dump(engine, out_dir: Path) -> Path:
     path = out_dir / f"backup-{stamp}.json.gz"
 
     raw = json.dumps(payload_doc, ensure_ascii=False, indent=None).encode("utf-8")
-    # mtime=0 mantém o gzip reprodutível (mesmo conteúdo -> mesmo hash).
-    with gzip.GzipFile(filename="", mode="wb", fileobj=open(path, "wb"), mtime=0) as gz:
+    # mtime=0 evita gravar o horário no cabeçalho do gzip. O hash do arquivo
+    # ainda muda entre execuções: o payload inclui generated_at/finished_at.
+    with (
+        open(path, "wb") as raw_file,
+        gzip.GzipFile(filename="", mode="wb", fileobj=raw_file, mtime=0) as gz,
+    ):
         gz.write(raw)
 
     return path

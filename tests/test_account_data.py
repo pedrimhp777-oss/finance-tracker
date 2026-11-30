@@ -9,7 +9,7 @@ O que está em jogo:
 - **anos disponíveis** alimentam o filtro do frontend, que antes derivava a
   lista das transações já carregadas (só a página atual).
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -224,7 +224,7 @@ def test_delete_remove_tokens_de_redefinicao(client, db, monkeypatch):
         models.PasswordResetToken(
             user_id=user.id,
             token_hash="a" * 64,
-            expires_at=datetime.now(timezone.utc).replace(year=2030),
+            expires_at=datetime.now(timezone.utc) + timedelta(days=365),
         )
     )
     db.commit()

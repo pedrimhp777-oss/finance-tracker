@@ -2,7 +2,6 @@
 import io
 from datetime import datetime, timedelta, timezone
 from sqlalchemy import func
-from datetime import datetime, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -126,29 +125,14 @@ def test_timezone_month_boundary(client):
     _create(client, headers, description="Virada", amount="50.00")
 
     # Força a data da transação para 2026-03-01T02:00 UTC (28/02 23:00 em SP).
-    db = client.app.dependency_overrides[None] if False else None
-    # Ajuste direto no banco de teste em memória:
-    from app.database import Base
-    from sqlalchemy import create_engine
+    from app import models
+    from conftest import engine
     from sqlalchemy.orm import sessionmaker
-    from sqlalchemy.pool import StaticPool
-
-    # O client usa override de get_db; obtemos a sessão via a fixture db
-    # indiretamente: recuperamos a transação via API e reatribuímos a data
-    # usando a sessão compartilhada do conftest.
-    from app import models  # noqa
 
     response = client.get("/transactions/", headers=headers)
     assert len(response.json()) == 1
     t_id = response.json()[0]["id"]
 
-    # Sessão de teste: usamos a mesma engine do conftest via app state.
-    session = client.app.dependency_overrides
-    # Executa UPDATE SQL direto na sessão da fixture através do endpoint de update
-    # não é possível; por isso usamos a sessão exposta pelo conftest.
-    from conftest import engine  # mesma engine StaticPool dos testes
-
-    from sqlalchemy.orm import sessionmaker
     TestSession = sessionmaker(bind=engine)
     s = TestSession()
     t = s.get(models.Transaction, t_id)

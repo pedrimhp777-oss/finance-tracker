@@ -12,6 +12,7 @@ O que se verifica:
 - o hash de senha é preservado (sem ele o backup não restaura login);
 - `--verify` detecta arquivo íntegro E arquivo corrompido.
 """
+
 import gzip
 import importlib.util
 import json
@@ -59,7 +60,7 @@ def pg_engine():
 
 
 def _engine_with_data(engine):
-    """users, transactions e alembic_version no schema isolado."""
+    """users, transactions, password_reset_tokens e alembic_version no schema isolado."""
     with engine.begin() as conn:
         conn.execute(
             text(
@@ -71,6 +72,13 @@ def _engine_with_data(engine):
             text(
                 "CREATE TABLE transactions (id INTEGER PRIMARY KEY, description TEXT, "
                 "amount NUMERIC, type TEXT, category TEXT, date TIMESTAMP, user_id INTEGER)"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE TABLE password_reset_tokens (id INTEGER PRIMARY KEY, "
+                "user_id INTEGER, token_hash VARCHAR(64), expires_at TIMESTAMP, "
+                "used_at TIMESTAMP, created_at TIMESTAMP)"
             )
         )
         conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32))"))
@@ -86,6 +94,13 @@ def _engine_with_data(engine):
                 "'Moradia', '2026-11-15 11:00:00', 1)"
             )
         )
+        conn.execute(
+            text(
+                "INSERT INTO password_reset_tokens VALUES "
+                "(1, 1, '" + "a" * 64 + "', '2026-11-15 12:00:00', NULL, "
+                "'2026-11-15 10:00:00')"
+            )
+        )
         conn.execute(text("INSERT INTO alembic_version VALUES ('0003_token_version')"))
     return engine
 
@@ -99,6 +114,7 @@ def test_dump_gera_arquivo_com_contagens(tmp_path, pg_engine):
 
     assert doc["meta"]["row_counts"]["users"] == 1
     assert doc["meta"]["row_counts"]["transactions"] == 1
+    assert doc["meta"]["row_counts"]["password_reset_tokens"] == 1
     assert doc["meta"]["alembic_version"] == "0003_token_version"
     assert doc["meta"]["format_version"] == 1
 
@@ -120,6 +136,17 @@ def test_dump_preserva_hash_e_datas(tmp_path, pg_engine):
     assert len(user["hashed_password"]) > 20
     # A data existe e é legível (datetime -> ISO 8601 via _jsonable).
     assert "2026-11-15" in str(doc["tables"]["transactions"][0]["date"])
+
+
+def test_dump_inclui_tokens_de_reset_como_hash(tmp_path, pg_engine):
+    """O que existe no banco é o SHA-256; o token em claro nunca é gravado."""
+    path = backup._dump(_engine_with_data(pg_engine), tmp_path)
+    with gzip.open(path, "rt", encoding="utf-8") as fh:
+        doc = json.load(fh)
+
+    token = doc["tables"]["password_reset_tokens"][0]
+    assert token["token_hash"] == "a" * 64
+    assert token["used_at"] is None
 
 
 def test_datetime_vira_iso_8601():
@@ -174,3 +201,27 @@ def test_url_sem_database_url_falha_com_mensagem_clara(monkeypatch):
     with pytest.raises(SystemExit) as exc:
         backup._url()
     assert "DATABASE_URL" in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    ("entrada", "esperado"),
+    [
+        # Render entrega `postgres://`; psycopg 3 exige o driver explícito.
+        (
+            "postgres://u:p@host:5432/db",
+            "postgresql+psycopg://u:p@host:5432/db",
+        ),
+        (
+            "postgresql://u:p@host:5432/db",
+            "postgresql+psycopg://u:p@host:5432/db",
+        ),
+        # Já normalizada: não duplica o driver.
+        (
+            "postgresql+psycopg://u:p@host:5432/db",
+            "postgresql+psycopg://u:p@host:5432/db",
+        ),
+    ],
+)
+def test_url_normaliza_os_dois_formatos_do_render(monkeypatch, entrada, esperado):
+    monkeypatch.setenv("DATABASE_URL", entrada)
+    assert backup._url() == esperado

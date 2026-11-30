@@ -1,17 +1,22 @@
 """Envio de e-mail — hoje só recuperação de senha.
 
-Decisão de projeto: **nenhum SDK novo**. A API da Resend é um POST JSON
+Decisão de projeto: **nenhum SDK novo**. Brevo e Resend são POSTs JSON
 simples e `httpx` já é dependência do projeto.
 
-Sem `RESEND_API_KEY` a função não falha: registra um aviso e devolve `False`.
-A rota de recuperação continua respondendo 202 (não vaza existência de conta),
-mas o usuário não recebe e-mail — por isso a variável é obrigatória em
-produção, e está documentada no README e no `.env.example`.
+Provedor preferido: **Brevo** (`BREVO_API_KEY`), porque permite verificar um
+único endereço sem exigir domínio próprio. Resend (`RESEND_API_KEY`) continua
+como alternativa; se as duas chaves existirem, Brevo vence (`active_provider`).
+
+`EMAIL_FROM` é obrigatório em produção — sem remetente verificado no provedor
+o envio não acontece. Sem chave (ou sem `EMAIL_FROM`) a função não falha:
+registra um aviso e devolve `False`. A rota de recuperação continua
+respondendo 202 (não vaza existência de conta), mas **nenhum e-mail sai**.
 
 Regra de privacidade: o **token nunca vai para o log em produção**. Em
 desenvolvimento imprimimos o link, porque é como se testa o fluxo sem caixa
 de e-mail.
 """
+
 from __future__ import annotations
 
 import logging
@@ -214,7 +219,11 @@ def _provider_message(response) -> str:
     except Exception:
         texto = (getattr(response, "text", "") or "")[:200]
     else:
-        texto = str(corpo.get("message") or corpo)[:200] if isinstance(corpo, dict) else str(corpo)[:200]
+        texto = (
+            str(corpo.get("message") or corpo)[:200]
+            if isinstance(corpo, dict)
+            else str(corpo)[:200]
+        )
 
     # Nunca expor e-mail completo no log.
     import re

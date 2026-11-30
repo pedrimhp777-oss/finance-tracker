@@ -1,7 +1,11 @@
-"""Copy existing SQLite users and transactions into an empty PostgreSQL database.
+"""Copia usuários e transações de um SQLite existente para um PostgreSQL vazio.
 
-Set DATABASE_URL to the PostgreSQL destination before running this script.
-The SQLite source is read only; this script does not delete or modify it.
+Pré-requisito: o destino já precisa ter o schema criado e versionado pelo
+Alembic (`alembic upgrade head`, revisão 0005_user_cascade). O script NÃO cria
+tabelas — schema fora do Alembic divergiria silenciosamente de produção.
+
+Defina DATABASE_URL apontando para o PostgreSQL de destino antes de rodar.
+O SQLite de origem é somente leitura; nada nele é alterado.
 """
 
 import argparse
@@ -13,10 +17,36 @@ from pathlib import Path
 # `scripts/` e `import app` falharia. A raiz do repositório entra na frente.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from sqlalchemy import create_engine, select, text
+from sqlalchemy import create_engine, func, inspect, select, text
 
 from app.database import engine as target_engine
-from app.models import Base, Transaction, User
+from app.models import Transaction, User
+
+EXPECTED_REVISION = "0005_user_cascade"
+
+
+def _require_migrated_target() -> None:
+    """Falha cedo se o destino não estiver no head gerenciado pelo Alembic."""
+    tables = set(inspect(target_engine).get_table_names())
+    missing = {"users", "transactions", "alembic_version"} - tables
+    if missing:
+        raise SystemExit(
+            "PostgreSQL de destino sem o schema do Alembic "
+            f"(faltam: {', '.join(sorted(missing))}). "
+            "Rode `alembic upgrade head` antes de migrar."
+        )
+
+    with target_engine.connect() as conn:
+        revision = conn.execute(
+            text("SELECT version_num FROM alembic_version")
+        ).scalar()
+
+    if revision != EXPECTED_REVISION:
+        raise SystemExit(
+            f"PostgreSQL de destino na revisão {revision!r}; "
+            f"esperado {EXPECTED_REVISION!r}. "
+            "Rode `alembic upgrade head` antes de migrar."
+        )
 
 
 def main() -> None:
@@ -32,7 +62,7 @@ def main() -> None:
     if not sqlite_file.is_file():
         raise SystemExit(f"SQLite database not found: {sqlite_file}")
 
-    Base.metadata.create_all(bind=target_engine)
+    _require_migrated_target()
     source_engine = create_engine(f"sqlite:///{sqlite_file.as_posix()}")
     try:
         with source_engine.connect() as source:
@@ -64,14 +94,21 @@ def main() -> None:
             if transactions:
                 target.execute(Transaction.__table__.insert(), transactions)
 
-            for table_name in ("users", "transactions"):
+            for table in (User.__table__, Transaction.__table__):
+                max_id = target.execute(select(func.max(table.c.id))).scalar()
+                has_rows = (
+                    target.execute(select(table.c.id).limit(1)).first() is not None
+                )
                 target.execute(
                     text(
                         "SELECT setval(pg_get_serial_sequence(:table_name, 'id'), "
-                        f"COALESCE((SELECT MAX(id) FROM {table_name}), 1), "
-                        f"EXISTS(SELECT 1 FROM {table_name}))"
+                        ":max_id, :has_rows)"
                     ),
-                    {"table_name": table_name},
+                    {
+                        "table_name": table.name,
+                        "max_id": max_id or 1,
+                        "has_rows": has_rows,
+                    },
                 )
 
         print(f"Copied {len(users)} users and {len(transactions)} transactions.")

@@ -20,14 +20,18 @@ Se `SENTRY_DSN` não estiver definido, `init_sentry()` não faz nada e a
 aplicação segue exatamente como antes: nenhuma chamada de rede, nenhum
 overhead.
 """
+
 from __future__ import annotations
 
+import logging
 import os
 from typing import Any
 
 import sentry_sdk
 from sentry_sdk.integrations.fastapi import FastApiIntegration
 from sentry_sdk.integrations.starlette import StarletteIntegration
+
+logger = logging.getLogger("finance_tracker.observability")
 
 # Headers que jamais podem sair do servidor.
 SENSITIVE_HEADERS = frozenset(
@@ -89,6 +93,11 @@ def _scrub_breadcrumb_data(crumb: dict) -> None:
             if lowered in SENSITIVE_KEYS or lowered in SENSITIVE_HEADERS:
                 data[key] = FILTERED
         _mask_headers(data.get("headers"))
+        # Breadcrumbs HTTP trazem a URL completa; a query pode conter termo
+        # de busca (`?search=aluguel`), que é dado do usuário.
+        url = data.get("url")
+        if isinstance(url, str) and "?" in url:
+            data["url"] = url.split("?", 1)[0]
 
 
 def scrub_breadcrumb(crumb: dict, hint: dict | None = None) -> dict | None:
@@ -111,22 +120,35 @@ def init_sentry() -> bool:
     except ValueError:
         sample_rate = 0.0
 
-    sentry_sdk.init(
-        dsn=dsn,
-        environment=os.getenv("SENTRY_ENVIRONMENT") or os.getenv("APP_ENV") or "production",
-        release=os.getenv("RENDER_GIT_COMMIT") or os.getenv("SENTRY_RELEASE") or None,
-        # 1) Nada de PII automática.
-        send_default_pii=False,
-        # 2) Corpo de requisição nunca é coletado.
-        max_request_body_size="never",
-        # 3) Rede de segurança.
-        before_send=scrub_event,
-        before_breadcrumb=scrub_breadcrumb,
-        # Performance desligada por padrão (custo/travamento de query).
-        traces_sample_rate=sample_rate,
-        integrations=[
-            StarletteIntegration(transaction_style="endpoint"),
-            FastApiIntegration(transaction_style="endpoint"),
-        ],
-    )
+    try:
+        sentry_sdk.init(
+            dsn=dsn,
+            environment=os.getenv("SENTRY_ENVIRONMENT")
+            or os.getenv("APP_ENV")
+            or "production",
+            release=os.getenv("RENDER_GIT_COMMIT")
+            or os.getenv("SENTRY_RELEASE")
+            or None,
+            # 1) Nada de PII automática.
+            send_default_pii=False,
+            # 2) Corpo de requisição nunca é coletado.
+            max_request_body_size="never",
+            # 3) Rede de segurança.
+            before_send=scrub_event,
+            before_breadcrumb=scrub_breadcrumb,
+            # Performance desligada por padrão (custo/travamento de query).
+            traces_sample_rate=sample_rate,
+            integrations=[
+                StarletteIntegration(transaction_style="endpoint"),
+                FastApiIntegration(transaction_style="endpoint"),
+            ],
+        )
+    except Exception as exc:  # noqa: BLE001 - monitoramento nunca derruba o app
+        # DSN malformado, SDK incompatível etc. O app segue sem Sentry; o
+        # aviso diz o tipo do erro, sem expor a DSN.
+        logger.warning(
+            "Sentry nao inicializado (%s); seguindo sem monitoramento.",
+            type(exc).__name__,
+        )
+        return False
     return True
